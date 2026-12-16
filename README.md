@@ -23,7 +23,7 @@ The RP2040 (MicroPython) loads the FPGA, clears the accumulator, sends operand p
 | Generic Yosys lint/synthesis (LUT-5 estimate, **not** the Renesas tool) | ✅ ~380 LUTs + 163 FFs — an estimate only |
 | **Renesas Go Configure v6.56 synthesis + place-and-route** (run by the user on Windows, 10 Nov 2026) | ✅ 0 errors; 4 harmless PnR warnings (see section 9) |
 | **Fits in the SLG47910** | ✅ 362 / 1120 LUT5 (32 %), 163 FFs (159 CLB + 4 IOB), 64 / 140 CLBs (46 %), 6 / 19 GPIOs, 0 PLL, 0 BRAM, 1 OSC |
-| **Meets 50 MHz** | ✅ Post-route achievable frequency **68.6 MHz** (worst path 14.6 ns vs 20 ns needed). The report's negative slack is against the tool's automatic 500 MHz target because no clock constraint was given, not against 50 MHz. |
+| **Meets 50 MHz** | ✅ Post-route achievable frequency **68.6 MHz** (worst path 14.6 ns vs 20 ns needed). The report's negative slack is against the tool's automatic 500 MHz target because no clock constraint was given, not against 50 MHz. Full write-up: [`docs/timing_report.md`](docs/timing_report.md). |
 | **Physical board test** (user's Shrike Lite, Thonny, 11 Nov 2026) | ✅ `main.py` printed `RESULT: PASS`: reset status 0x40, CLEAR → 0x41, all 5 bad inputs rejected, 10 corner-case MACs correct, 1000 random MACs matched the model (acc = 270106) in 806 ms (≈0.8 ms per MAC incl. MicroPython overhead). Overflow demo not run. |
 
 ---
@@ -152,6 +152,8 @@ shrike_mac/
 │   ├── images/                   ← screenshots + diagrams used by the blog post
 │   └── blog/                     ← post_template.md, build_post.py → post_dev.md, post_standalone.html
 ├── synth/generic_estimate.ys/.log← generic Yosys estimate (not Renesas)
+├── synth/open_timing/           ← open-source timing cross-check (iCE40 proxy) + logs
+├── docs/timing_report.md         ← timing analysis report
 └── tests/test_host.py            ← PC unit tests for the firmware logic
 ```
 
