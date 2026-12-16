@@ -1,208 +1,186 @@
 # Timing analysis report: signed 8×8 MAC on the Shrike Lite (SLG47910)
 
 **Design:** `acc <= acc + a × b` (a, b signed 8-bit, product signed 16-bit, accumulator signed 32-bit, wrap + sticky overflow flag), driven over the RP2040 ↔ FPGA SPI link.
-**Target:** Renesas ForgeFPGA SLG47910V on the Vicharak Shrike Lite, 50 MHz on-chip oscillator.
-**Tools:** Go Configure Software Hub v6.56 (ForgeFPGA Workshop) for the real result; Yosys 0.72 + nextpnr-ice40 0.11.1 for an open-source cross-check.
-**Date:** 16 Dec 2026
+**Target:** Renesas ForgeFPGA SLG47910V (Rev BB) on the Vicharak Shrike Lite, 50 MHz on-chip oscillator.
+**Tools:** Go Configure Software Hub v6.56 / ForgeFPGA Workshop (synthesis v.59, "No DSP"; place-and-route v.23) for the real results; Yosys 0.72 + nextpnr-ice40 0.11.1 as an open-source cross-check.
+**Date:** 16 Dec 2026 (Go Configure runs made on the user's Windows PC, project `E:\shrike_project\mac_timing_50mhz`).
 
 ---
 
 ## 1. Summary
 
-| Question | Answer | Evidence |
-|---|---|---|
-| Does the design meet 50 MHz? | **Yes.** Worst register-to-register path ≈ **14.58 ns** against a 20 ns period, so slack ≈ **+5.42 ns** (27 % of the period spare). | Go Configure v6.56 post-route Timing Analysis, user's run 10 Nov 2026 |
-| Highest clock it could run at | **68.6 MHz** achievable (period ≈ 14.58 ns) | same report, "Achievable Frequency" column |
-| Which path limits it? | Almost certainly the **accumulate stage**: `acc` register → 32-bit ripple-carry adder → overflow detect → `ovf` register enable. | Open-source place-and-route on three iCE40 parts gives this path every time (section 5). Not yet confirmed in the Go Configure path list (section 7). |
-| Resources | 362 / 1120 LUT5 (32 %), 163 FFs, 64 / 140 CLBs (46 %), 6 / 19 GPIOs, 0 BRAM, 0 PLL | Go Configure Resources Report |
-| Why did the report show big negative slack? | With no clock constraint the tool checks against an automatic **2000 ps (500 MHz)** period. −12 580 ps slack against 2000 ps is the same 14 580 ps path. It is not a failure at 50 MHz. | Go Configure report; ForgeFPGA Workshop manual §2.5.5 shows the same "(auto) 2000" behaviour |
-| Was it proven on hardware? | **Yes**, at 50 MHz: 10 corner cases + 1000 random MACs matched the Python model (`RESULT: PASS`). | Board test, 11 Nov 2026 (README §0) |
+| Question | Answer |
+|---|---|
+| Does the design meet 50 MHz? | **At the typical and fast corners, yes. At the slow (SS) corners, no.** |
+| Typical (TT, 1.1 V, 25 °C) | WNS **+4 017 ps**, TNS 0, 0 failing endpoints. Achievable **62.6 MHz**. |
+| Slow Case 1 (SS, 0.99 V, 85 °C) | WNS **−7 000 ps**, TNS −359 194 ps, 141 failing endpoints. Achievable **37.0 MHz**. |
+| Slow Case 2 (SS, 0.99 V, −40 °C) | WNS **−8 991 ps**, TNS −470 299 ps, 157 failing endpoints. Achievable **34.5 MHz** (worst corner). |
+| Fast Case 1 (FF, 1.21 V, 85 °C) | WNS **+9 515 ps**, TNS 0. Achievable **95.4 MHz**. |
+| Which path limits it? | The **8×8 multiplier**: operand register (`a_reg`/`b_reg`, loaded from `u_spi.rx_byte`) → LUT6 / MUXF7 / MUXF8 → CARRY4 chain → `prod` register, 7 logic stages, at every corner run. |
+| Resources | 366 / 1120 LUT5 (32.7 %), 163 FFs (159 CLB + 4 IOB), 62 / 140 CLBs (44.3 %), 6 / 19 GPIO, 1 OSC, 0 PLL, 0 BRAM |
+| Proven on hardware? | Yes, at 50 MHz on one board at room temperature: 10 corner cases + 1000 random MACs matched the Python model (board test, 11 Nov 2026). That matches the typical-corner result; it says nothing about hot or cold silicon. |
+
+**Bottom line:** the MAC works at 50 MHz on a typical part at room temperature with 20 % margin (4.0 of 20 ns), but it cannot be signed off for the full −40 to 85 °C, low-voltage range. The fix is on the multiplier stage (section 7).
+
+### 1.1 Corrections to the first version of this report
+* The first version said the **accumulator → overflow** path was "almost certainly" critical. That guess came from the iCE40 proxy (section 6) and was **wrong**: Go Configure reports the multiplier at every corner.
+* It said the 68.6 MHz figure "should still pass" at SS. It does not.
+* The SDC syntax it gave (`[get_nets clk]`) is **ignored** by Go Configure v6.56 (section 4).
 
 ---
 
 ## 2. What was analysed
 
 ### 2.1 Clock
-One clock, `clk`, from the SLG47910's internal oscillator (`OSC_CLK`, 50 MHz, enabled by `OSC_EN`). Period 20 ns. No PLL. All logic is on this single clock, so there are no clock-to-clock transfers to time.
+One clock, `clk`, from the SLG47910's internal oscillator (`OSC_CLK`, 50 MHz, enabled by `OSC_EN`). Period 20 ns. No PLL, no clock-to-clock transfers.
 
-### 2.2 Pipeline (where the timed paths are)
+### 2.2 Pipeline
 
 ```
 SPI pins ──► 2–3 FF synchronisers ──► SPI byte target ──► command decoder
                                                              │  a_reg, b_reg, mac_p
                                                              ▼
-                          Stage 1:  prod  <= a_reg × b_reg          (8×8 signed, LUT logic)
+                          Stage 1:  prod  <= a_reg × b_reg          (8×8 signed, LUT + carry logic)
                           Stage 2:  acc   <= acc + sign_ext(prod)   (32-bit add)
                                     ovf   <= 1 if signed overflow    (sticky)
 ```
 
-The multiplier and the adder are in **separate clock cycles** on purpose. The SLG47910 has no DSP / hard multiplier, so both are built from LUTs and carry logic. Putting them in the same cycle would roughly add their delays together.
+The SLG47910 has no DSP block, so the multiplier is built from LUTs, wide muxes and CARRY4 cells.
 
-### 2.3 Paths that are *not* timed (and why that is correct)
-* **SPI inputs** (`spi_sck`, `spi_ss_n`, `spi_mosi`) are asynchronous to `clk`. They go through 2–3 flip-flop synchronisers, so the timing analyser should not (and does not need to) time pin → first flop. The protocol rule that makes this safe is **SCK half-period ≥ 6 FPGA clocks (≥ 120 ns), i.e. SCK ≤ 4 MHz**; the board runs at 1 MHz. Verified in simulation at 1, 2 and 4 MHz.
-* **`rst_n`** is an asynchronous reset with a 2-flop synchroniser (asynchronous assert, synchronous release).
-* **Outputs** (`spi_miso`, `spi_miso_en`, `led`) change at most once per SPI bit (≥ 500 ns at 1 MHz), far slower than any pin delay.
+### 2.3 Paths that are not timed (and why that is correct)
+* **SPI inputs** are asynchronous to `clk` and go through 2–3 flip-flop synchronisers. Protocol rule: SCK half-period ≥ 6 FPGA clocks, i.e. SCK ≤ 4 MHz; the board runs at 1 MHz.
+* **`rst_n`**: asynchronous assert, synchronous release through 2 flops.
+* **Outputs** (`spi_miso`, `spi_miso_en`, `led`) change at most once per SPI bit.
 
-That is why the three PnR warnings "User IO … not packed with an IOB FF" are harmless here (section 6).
+Note: the 4 MHz SCK rule assumes a 20 ns FPGA clock. If the clock were ever slowed (section 7, option 4) the SCK limit drops in proportion.
 
 ---
 
-## 3. Results from Go Configure (authoritative)
+## 3. Go Configure results (authoritative)
 
-Run by the user on Windows, Go Configure Software Hub v6.56, 10 Nov 2026. 0 synthesis errors, 0 PnR errors, 4 PnR warnings.
+Project setup: part SLG47910V Rev BB; VDDC 1.05 / 1.10 / 1.15 V, VDDIO 1.71 / 2.50 / 3.465 V, −40 / 25 / 85 °C; source `ffpga/mac_all_in_one.v`; constraint `ffpga/constraints/mac_shrike.sdc`. The corner is chosen in *Options → Settings → Generate Bitstream → Timing Analysis Conditions*. 0 synthesis errors, 0 PnR errors in every run.
 
-### 3.1 Timing Analysis (post-route)
+### 3.1 Corner table (clock `clk`)
+
+| Corner | Constrained period (ps) | WNS (ps) | TNS (ps) | Failing endpoints | Worst path delay (ps) | Achievable MHz |
+|---|---|---|---|---|---|---|
+| Typical, **no SDC** | (auto) 2000 | −13 145 | −3 917 778 | 740 | 15 144 | 66.0 |
+| **Typical** (TT, 1.1 V, 25 °C) | 20 000 | **+4 017** | 0 | 0 | 15 982 | **62.6** |
+| **Slow Case 1** (SS, 0.99 V, 85 °C) | 20 000 | **−7 000** | −359 194 | 141 | 26 999 | **37.0** |
+| **Slow Case 2** (SS, 0.99 V, −40 °C) | 20 000 | **−8 991** | −470 299 | 157 | 28 990 | **34.5** |
+| **Fast Case 1** (FF, 1.21 V, 85 °C) | 20 000 | **+9 515** | 0 | 0 | 10 484 | **95.4** |
+| Fast Case 2 (FF, 1.21 V, −40 °C) | not run | | | | | |
+
+* The "no SDC" row is the same design checked against the tool's automatic 500 MHz target, so its huge TNS is not a real failure. Its 66.0 MHz differs from the SDC run's 62.6 MHz because placement and routing changed between runs (route share 59.8 % vs 57.7 %), not because of the constraint itself.
+* An earlier run of this design (10 Nov 2026, typical, no SDC) gave 68.6 MHz and 362 LUT5s. Same picture, normal run-to-run spread.
+* The timing log lists **no hold paths**, so hold was not checked by this report (section 8).
+
+### 3.2 Worst path, typical corner with SDC (path 2359)
 
 | Field | Value |
 |---|---|
-| Clock / clock net | `clk` |
-| Constrained period | `(auto) 2000` ps (no SDC applied) |
-| Worst negative slack (vs 2000 ps) | −12 580 ps |
-| Worst path delay | 2000 + 12 580 = **14 580 ps** |
-| Achievable frequency | **68.6 MHz** |
-| Slack at the real 50 MHz (20 000 ps) | 20 000 − 14 580 = **+5 420 ps** |
-| Timing margin | 5.42 / 20 = **27 %** of the period |
+| Start | 8-bit operand register (`a_reg`/`b_reg`): D input from `u_spi.rx_byte`, clock enable from the command decoder |
+| Through | LUT6 → MUXF7 → MUXF8 → CARRY4 chain (partial-product sum) |
+| End | `prod` register |
+| Logic stages | 7 |
+| Data path | 15 840 ps (40.2 % logic, 59.8 % routing) |
+| Clock launch / capture delay | 2 302 / 2 309 ps |
+| Clock uncertainty | 150 ps |
 
-### 3.2 Resources Report
+At **Slow Case 1** the same path takes 26 794 ps (47.2 % logic), with clock delays of about 4.6 ns. At **Slow Case 2** it takes 28 941 ps (6 stages). Cold is worse than hot here, which is normal for low-voltage, small-geometry silicon (temperature inversion).
+
+### 3.3 What fails at the SS corners
+Of the 141 failing endpoints at Slow Case 1: 93 are on the `prod` / `acc` chain, 30 are `u_spi.rx_byte` bits, and the rest are error flags, `byte_count` and `ovf`. So besides the multiplier, the 32-bit accumulate and parts of the SPI byte logic also exceed 20 ns at SS. Fixing only the multiplier will reduce the failure count but will not by itself close SS timing.
+
+### 3.4 Resources (typical, SDC run)
 
 | Resource | Used | Available | % |
 |---|---|---|---|
-| CLB LUT5s | 362 | 1120 | 32.3 |
-| FFs (total) | 163 | – | – |
-| … CLB FFs | 159 | 1120 | 14.2 |
-| … IOB FFs | 4 | 736 | 0.5 |
-| CLBs | 64 | 140 | 45.7 |
+| CLB LUT5s | 366 | 1120 | 32.7 |
+| FFs | 163 (159 CLB + 4 IOB) | – | – |
+| CLBs | 62 | 140 | 44.3 |
 | GPIOs | 6 | 19 | 31.6 |
-| PLLs | 0 | 1 | 0 |
 | OSCs | 1 | 1 | 100 |
+| PLLs | 0 | 1 | 0 |
 | 4k BRAMs | 0 | 8 | 0 |
 
-![Resources report](images/13_resources.png)
+---
+
+## 4. The SDC constraint: what works in Go Configure v6.56
+
+`ffpga/constraints/mac_shrike.sdc` now contains:
+
+```
+create_clock -period 20.000 -name clk {clk} -waveform {0 10.000}
+```
+
+* Period is in **ns**; the report shows "Constrained Period(ps) 20000".
+* Tried first and **ignored** (warning in `build/ta_message`: "Clock object must either be a clock net or a clock port"; the report fell back to `(auto) 2000`):
+  * `create_clock -name clk -period 20 [get_nets clk]`
+  * `create_clock -period 20 -name clk [get_ports clk]`
+* The working form follows Renesas app note AN-FG-036. With it, `build/ta_message` has 0 parser warnings.
+
+Always check that "Constrained Period" reads 20000 after a run: a silently ignored SDC looks like a timing failure, not like a syntax error.
 
 ---
 
-## 4. Logic depth estimate (Yosys, generic 5-input LUTs)
+## 5. Logic depth estimate (Yosys, generic 5-input LUTs)
 
-`synth -lut 5` maps everything to plain 5-input LUTs **without carry chains**, then `ltp -noff` finds the deepest register-to-register path:
-
-| Measure | Value |
-|---|---|
-| Total LUT5s | 380 (Go Configure: 362) |
-| Flip-flops | 163 (Go Configure: 163, exact match) |
-| Longest LUT path | **10 LUT levels**, `a_reg` → 8×8 multiplier → `prod` |
-
-Without carry chains the multiplier looks deepest. Real FPGA tools build adders from fast carry logic, which changes the picture (section 5). Log: `synth/open_timing/lut5_depth.log`.
+`synth -lut 5` then `ltp -noff`: 380 LUT5s, 163 FFs (exact match), longest path **10 LUT levels, `a_reg` → multiplier → `prod`**. This simple estimate agreed with Go Configure about the critical path; the iCE40 runs below did not. Log: `synth/open_timing/lut5_depth.log`.
 
 ---
 
-## 5. Open-source place-and-route cross-check (iCE40 proxy)
+## 6. Open-source cross-check (iCE40 proxy) and why it misled
 
-There is no open-source timing model of the SLG47910, so the same RTL was placed and routed on three Lattice iCE40 parts. They have LUT4s + dedicated carry chains and a similar size (HX1K/LP1K have 1280 logic cells vs 1120 LUTs here). **The MHz numbers do not transfer to the SLG47910**: they only show which path is critical and how sensitive it is to placement.
+The same RTL was placed and routed on three Lattice iCE40 parts (303 LUT4 + 43 carry + 163 FF):
 
-Synthesis: 303 LUT4 + 43 carry cells + 163 flip-flops.
-
-| iCE40 part (speed class) | Seed 1 | Seed 2 | Seed 3 |
+| iCE40 part | Seed 1 | Seed 2 | Seed 3 |
 |---|---|---|---|
-| HX1K (high performance) | 78.0 MHz | 80.0 MHz | 77.0 MHz |
-| LP1K (low power) | 52.8 MHz | 51.3 MHz | 55.8 MHz |
-| UP5K (ultra low power, slowest) | 32.1 MHz | 31.5 MHz | 33.4 MHz |
+| HX1K | 78.0 MHz | 80.0 MHz | 77.0 MHz |
+| LP1K | 52.8 MHz | 51.3 MHz | 55.8 MHz |
+| UP5K | 32.1 MHz | 31.5 MHz | 33.4 MHz |
 
-The Go Configure result (68.6 MHz) falls between the HX1K and LP1K numbers, which is believable for a 1.1 V, 22 nm-class low-power FPGA.
-
-### 5.1 The critical path (same on all 9 runs)
-
-```
-acc low bits   ─► 32-bit carry chain (33 carry cells)  ─► sum[31]
-               ─► overflow detect: (acc[31] == prod[15]) && (sum[31] != acc[31])
-               ─► clock-enable of the sticky 'ovf' flop
-```
-
-HX1K seed 1: 12.81 ns = 6.77 ns logic + 6.04 ns routing. About 4.6 ns of the logic is the carry ripple itself.
-
-Supporting runs on HX1K:
-* `mac_core` on its own: 75.8–82.5 MHz, same path, so the SPI/decoder logic is not what limits speed.
-* Multiplier stage on its own (`a,b` flops → 8×8 → `prod` flop): 94.6–105.5 MHz, so it has ~25 % more headroom than the adder stage.
-
-Script and logs: `synth/open_timing/run_open_timing.sh`, `fmax_summary.txt`, `pnr_*_seed1.log`.
-
-### 5.2 Why this path is the long one
-A ripple-carry adder's delay grows with its width. The 32-bit accumulator has a 32-bit carry chain; the multiplier only needs 16-bit partial sums. The overflow check then needs `sum[31]`, the **last** bit out of that chain, plus two more LUT levels, before it reaches the `ovf` flop. So this is the path to look at first if the clock ever needs to go up.
+On iCE40 the critical path was `acc` → 33-cell carry chain → overflow detect → `ovf` enable; the multiplier alone ran at 94.6–105.5 MHz on HX1K. iCE40 has very fast dedicated carry logic and LUT4s, which favours the multiplier's many small adds, so the 32-bit ripple looked worst there. The SLG47910 builds the multiplier from LUT6 + MUXF7/MUXF8 + CARRY4 with most of the delay in routing, so its balance is different. **Lesson:** a proxy FPGA can rank paths wrongly; only the vendor timing report counts. Script and logs: `synth/open_timing/`.
 
 ---
 
-## 6. Warnings in the PnR log
+## 7. Options to close timing at the SS corners
 
-| Warning | Meaning | Effect here |
-|---|---|---|
-| User IO `spi_miso_en` not packed with an IOB FF | Output enable comes from fabric logic, not a pin flop | None. It changes once per SPI frame (µs scale). |
-| User IO `rst_n` not packed with an IOB FF | Reset pin goes straight into the synchroniser | None. Asynchronous by design and synchronised inside. |
-| User IO `led` not packed with an IOB FF | LED driven from fabric logic | None. Human-speed signal. |
-| Clock `clk` directly fed by port without CLKBUF | `clkbuf_inhibit` on `clk`, as in Vicharak's examples | Clock skew is included in the 14.58 ns result, which still passes with 27 % margin. |
+Worst SS path is 29.0 ns against 20 ns, so about 9 ns (31 %) must come out of the multiplier stage, and the accumulate / SPI endpoints in section 3.3 also need room.
 
----
+1. **Multicycle path on the multiplier (smallest change, needs care).** `a_reg`/`b_reg` are written several SPI bytes before `mac_go`, so they are stable for far more than 2 clocks before `prod` is used. A 2-cycle multicycle constraint (`set_multicycle_path 2 -setup -from … -to …`) would give that path 40 ns. Only valid if the RTL guarantees `prod` is not consumed within 2 clocks of an operand change; check that in `mac_core.v` and add a sim assertion first. Check also that the v6.56 SDC parser supports `set_multicycle_path`. Does not help the `acc` or `rx_byte` endpoints.
+2. **Pipeline the multiplier (robust).** Split into partial products → register → sum → `prod` (one extra cycle of latency, invisible over SPI). Roughly halves the 7-stage path. Combine with registering the overflow detect (and, if needed, splitting the 32-bit add into two 16-bit halves) to clear the `acc`/`ovf` endpoints.
+3. **Clock-enable the MAC datapath at 25 MHz.** Run the datapath every other clock with a 2-cycle multicycle constraint on it. Simple, but the SPI logic still runs at 50 MHz, so the `rx_byte` endpoints remain.
+4. **Accept a typical-only sign-off.** Valid for a lab / demo board kept at room temperature with a healthy supply; the board test already passes. Not valid for a product.
 
-## 7. Open items and guesses (please check)
-
-1. **The 50 MHz constraint was not applied** (the report still showed `(auto) 2000`). Section 8 gives the steps. Once applied, the report should show WNS ≥ 0 and TNS = 0 directly against 50 MHz.
-2. **Guess: which corner the 68.6 MHz is from.** Go Configure can run timing at the **typical, SS (slow) or FF (fast)** corner (*Options → … → Timing Analysis Corner*). The default is probably typical. The SS corner is the one that matters for a worst-case sign-off; I expect it to be slower but it should still pass, given 27 % margin. Please re-run at SS.
-3. **Guess: the critical path in Go Configure is the accumulator → overflow path.** That is what the open-source proxy shows, but the Renesas router may pick the multiplier instead. The path list in the Timing Analysis window will settle it.
-4. **Hold time** was not recorded from the Go Configure run. A single-clock design rarely has hold problems, but the report should show no hold violations.
+Every change needs `sh sim/run_sim.sh` (11 852 checks) and a new Go Configure run at Slow Case 2.
 
 ---
 
-## 8. What to run locally in Go Configure (Windows)
+## 8. Open items
 
-The Renesas tool is Windows-only and needs a Renesas login, so it can't run in the cloud. Steps:
-
-1. Open the `mac_shrike` project in Go Configure → ForgeFPGA Workshop.
-2. **Add the clock constraint.** In the *Source* tree, right-click **Timing Constraints** → **Import**, and choose `ffpga/constraints/mac_shrike.sdc`. (Or *File → New Timing Constraints* and paste the `create_clock` line.) The manual's syntax is:
-   ```
-   create_clock -name clk -period 20 [get_nets clk]
-   ```
-   `clk` comes from the internal oscillator, so `get_ports clk` finds nothing; use `get_nets clk`.
-3. **Ask for a worst-case, detailed report.** *Options → Project/Bitstream settings*: set **Timing Analysis Corner = SS** and **Maximum number of timing analysis paths = 20**.
-4. Click **Generate Bitstream** and wait for the green tick.
-5. Open **Timing Analysis** (toolbar, or *Window → Timing Analysis*). Check:
-   * *Constrained Period(ps)* reads **20000**. If it reads **20**, the tool wants picoseconds: change the SDC to `-period 20000` and regenerate.
-   * **WNS ≥ 0** and **TNS = 0** for `clk`.
-   * The worst path's **start and end registers** (expect `acc` → `ovf`, or `a_reg/b_reg` → `prod`).
-6. If the SDC was not accepted, open the `build/ta` folder in the project directory: parser warnings land there.
-7. Optional: repeat with **Corner = FF** and **typical** to fill the corner table below.
-8. Send back a screenshot or the text of the Timing Analysis window (summary + first path) and the `build/ta` warnings, and I'll fill in section 9.
+1. **Fast Case 2** (FF, −40 °C) was not run. Low risk: Fast Case 1 has +9.5 ns slack.
+2. **Hold:** no hold paths appeared in the timing log. Either v6.56 does not report hold here or none were analysed; this needs checking in the ForgeFPGA documentation before a full sign-off. The fast corners are where hold would fail.
+3. **Root cause of the `rx_byte` failures at SS** was not traced path by path.
 
 ---
 
-## 9. Results to fill in after step 8
+## 9. How these results were produced (to repeat them)
 
-| Corner | Constrained period | WNS (ps) | TNS (ps) | Achievable MHz | Critical path (start → end) |
-|---|---|---|---|---|---|
-| typical (v6.56, no SDC) | (auto) 2000 | −12 580 | – | 68.6 | not recorded |
-| SS, 50 MHz SDC | 20000 | _to fill_ | _to fill_ | _to fill_ | _to fill_ |
-| typical, 50 MHz SDC | 20000 | _to fill_ | _to fill_ | _to fill_ | _to fill_ |
-| FF, 50 MHz SDC | 20000 | _to fill_ | _to fill_ | _to fill_ | _to fill_ |
+1. Go Configure → ForgeFPGA Workshop → new project, part **SLG47910V (Rev BB)**.
+2. Import `ffpga/mac_all_in_one.v` as the source and `ffpga/constraints/mac_shrike.sdc` under *Timing Constraints*.
+3. Pin map: `clk`→OSC_CLK, `clk_en`→OSC_EN, `spi_sck`→GPIO3_IN, `spi_ss_n`→GPIO4_IN, `spi_mosi`→GPIO5_IN, `spi_miso`→GPIO6_OUT, `spi_miso_en`→GPIO6_OE, `rst_n`→GPIO18_IN, `led`→GPIO16_OUT, `led_en`→GPIO16_OE.
+4. *Options → Settings → Generate Bitstream → Timing Analysis Conditions*: pick the corner.
+5. **Generate Bitstream**, then open **Timing Analysis**. Confirm "Constrained Period(ps)" is 20000, then read WNS / TNS / achievable frequency and the first path.
+6. Repeat step 4–5 for each corner.
 
----
-
-## 10. If more speed is ever needed
-
-Not needed for this board (the oscillator is fixed at 50 MHz and the SPI host limits throughput anyway: about 0.8 ms per MAC from MicroPython vs 40 ns of FPGA work). But in order of effort:
-
-1. **Take overflow off the adder's critical path.** Compute overflow from the adder's carry-in/carry-out of bit 31, or register `sum_ovf` and set `ovf` one cycle later. Removes ~2 LUT levels from the worst path.
-2. **Split the 32-bit add into two 16-bit halves** with a registered carry between them (one extra cycle of latency). Roughly halves the carry chain.
-3. **Third pipeline stage** in the multiplier (partial products, then sum), if the multiplier becomes the limit after 1 and 2.
-
-Each change needs a re-run of `sim/run_sim.sh` (the testbench checks exact results and the overflow flag).
-
----
-
-## 11. Reproduce
-
-* RTL simulation: `sh sim/run_sim.sh` → `11852 checks, 0 errors`, `RESULT: PASS` (re-run 16 Dec 2026 with Icarus Verilog).
-* Open-source timing cross-check: `pip install yowasp-yosys yowasp-nextpnr-ice40`, then `sh synth/open_timing/run_open_timing.sh`.
-* Real timing: section 8.
+Other checks:
+* RTL simulation: `sh sim/run_sim.sh` → `11852 checks, 0 errors`, `RESULT: PASS` (16 Dec 2026, Icarus Verilog).
+* Open-source cross-check: `pip install yowasp-yosys yowasp-nextpnr-ice40`, then `sh synth/open_timing/run_open_timing.sh`.
 
 ## Sources
-* [ForgeFPGA Workshop user guide](https://www.renesas.com/en/document/gde/forgefpga-workshop-user-guide) §2.5.5 Timing Analysis (supported SDC commands, report columns, `build/ta` warnings) and bitstream options (Timing Analysis Corner, number of paths)
-* [SLG47910 datasheet](https://www.renesas.com/en/document/dst/slg47910-datasheet) and [product page](https://www.renesas.com/en/products/slg47910)
-* [Vicharak Shrike docs](https://vicharak-in.github.io/shrike/) and [repository](https://github.com/vicharak-in/shrike)
+* [ForgeFPGA Workshop user guide](https://www.renesas.com/en/document/gde/forgefpga-workshop-user-guide) §2.5.5 Timing Analysis
+* Renesas app note AN-FG-036 (SDC `create_clock` form used here)
+* [SLG47910 datasheet](https://www.renesas.com/en/document/dst/slg47910-datasheet)
+* [Vicharak Shrike docs](https://vicharak-in.github.io/shrike/)
 * [nextpnr](https://github.com/YosysHQ/nextpnr) / [Yosys](https://github.com/YosysHQ/yosys) via [YoWASP](https://yowasp.org/)

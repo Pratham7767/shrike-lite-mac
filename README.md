@@ -23,7 +23,7 @@ The RP2040 (MicroPython) loads the FPGA, clears the accumulator, sends operand p
 | Generic Yosys lint/synthesis (LUT-5 estimate, **not** the Renesas tool) | ✅ ~380 LUTs + 163 FFs — an estimate only |
 | **Renesas Go Configure v6.56 synthesis + place-and-route** (run by the user on Windows, 10 Nov 2026) | ✅ 0 errors; 4 harmless PnR warnings (see section 9) |
 | **Fits in the SLG47910** | ✅ 362 / 1120 LUT5 (32 %), 163 FFs (159 CLB + 4 IOB), 64 / 140 CLBs (46 %), 6 / 19 GPIOs, 0 PLL, 0 BRAM, 1 OSC |
-| **Meets 50 MHz** | ✅ Post-route achievable frequency **68.6 MHz** (worst path 14.6 ns vs 20 ns needed). The report's negative slack is against the tool's automatic 500 MHz target because no clock constraint was given, not against 50 MHz. Full write-up: [`docs/timing_report.md`](docs/timing_report.md). |
+| **Meets 50 MHz** | ⚠️ **Typical corner: yes** (WNS +4.0 ns, 62.6 MHz achievable, Go Configure v6.56 with the 50 MHz SDC). **Slow (SS) corners: no** (−7.0 ns / 37.0 MHz at 85 °C, −9.0 ns / 34.5 MHz at −40 °C). Critical path is the 8×8 multiplier (`a_reg`/`b_reg` → `prod`). Board test at room temperature passes. Full write-up and fixes: [`docs/timing_report.md`](docs/timing_report.md). |
 | **Physical board test** (user's Shrike Lite, Thonny, 11 Nov 2026) | ✅ `main.py` printed `RESULT: PASS`: reset status 0x40, CLEAR → 0x41, all 5 bad inputs rejected, 10 corner-case MACs correct, 1000 random MACs matched the model (acc = 270106) in 806 ms (≈0.8 ms per MAC incl. MicroPython overhead). Overflow demo not run. |
 
 ---
