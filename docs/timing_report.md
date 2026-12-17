@@ -157,6 +157,34 @@ Every change needs `sh sim/run_sim.sh` (11 852 checks) and a new Go Configure ru
 
 ---
 
+## 7a. Result of option 2: four-stage pipelined MAC core (16 Dec 2026)
+
+Option 2 was implemented in `ffpga/src/mac_core.v` (and `ffpga/mac_all_in_one.v`):
+
+```
+S1: pp_lo <= a × {0,b[3:0]} (13 bit),  pp_hi <= a × b[7:4] (12 bit)
+S2: prod  <= (pp_hi << 4) + pp_lo                     (16-bit add)
+S3: acc[15:0]  <= acc[15:0] + prod, carry registered
+S4: acc[31:16] <= acc[31:16] + sign_ext(prod) + carry, overflow check
+```
+
+Latency grows by 2 clocks (40 ns), invisible over SPI. Simulation: `sh sim/run_sim.sh full` → 11 862 checks, 0 errors.
+Go Configure v6.56, project `mac_pipelined_50mhz`, same 50 MHz SDC:
+
+| Corner | WNS (ps) | TNS (ps) | Failing endpoints | Fmax (MHz) | 2-stage Fmax |
+|---|---:|---:|---:|---:|---:|
+| Typical | **+6061** | 0 | 0 | **71.7** | 62.6 |
+| Slow Case 1 (SS, 85 °C) | −5720 | −235 816 | 114 | 38.9 | 37.0 |
+| Slow Case 2 (SS, −40 °C) | −7220 | −300 927 | 135 | 36.7 | 34.5 |
+
+Resources: 350 LUTs (was 366), 191 FFs (was 163), 65 CLBs.
+
+**Conclusion.** The multiplier is no longer the critical path (typical critical path is now `u_spi.ss_fall` → byte counter) and typical slack rose from +4.0 ns to +6.1 ns. The slow corners still fail: at SS even 4-level SPI/control paths take about 27 ns (clock-to-Q 2.1 ns, LUTs 1.4–1.7 ns each, nets 1.5–6.3 ns, CE setup 2.4 ns), so the chip fits only about 3 logic levels in 20 ns there. Full worst-case sign-off at 50 MHz would need the SPI receiver and command decoder pipelined too; running the logic at 25 MHz would pass every corner (slowest path 27.2 ns < 40 ns).
+
+The pipelined bitstream (`bitstream/mac_shrike.bin`) passed simulation but has not yet been run on the board; the 2-stage bitstream (`bitstream/mac_shrike_2stage.bin`) is the board-tested one.
+
+---
+
 ## 8. Open items
 
 1. **Fast Case 2** (FF, −40 °C) was not run. Low risk: Fast Case 1 has +9.5 ns slack.

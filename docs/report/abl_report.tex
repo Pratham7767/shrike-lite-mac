@@ -1,0 +1,299 @@
+\documentclass[12pt,a4paper,oneside]{report}
+\usepackage[a4paper,left=1.25in,right=1in,top=1in,bottom=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage{amsmath}
+\usepackage{textcomp}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{setspace}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{subcaption}
+\usepackage{enumitem}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes}
+\usepackage[hidelinks]{hyperref}
+
+\onehalfspacing
+\widowpenalty=10000
+\clubpenalty=10000
+\raggedbottom
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\textfraction}{0.07}
+\renewcommand{\floatpagefraction}{0.8}
+\newcommand{\topic}[1]{\textit{\underline{#1}}}
+\setlength{\parskip}{4pt}
+\captionsetup{font=small}
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+\titleformat{\chapter}[display]{\normalfont\huge\bfseries}{\chaptertitlename\ \thechapter}{16pt}{\Huge}
+\titlespacing*{\chapter}{0pt}{20pt}{24pt}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small Pipelined MAC Unit and Timing Analysis on the Shrike Lite FPGA}
+\fancyhead[R]{\small 2026-27}
+\fancyfoot[L]{\small Dept. of E\&CE, S.I.T., Tumakuru-03}
+\fancyfoot[R]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\footrulewidth}{0.4pt}
+\fancypagestyle{plain}{\fancyhf{}\fancyfoot[C]{\small\thepage}\renewcommand{\headrulewidth}{0pt}\renewcommand{\footrulewidth}{0pt}}
+
+\lstset{basicstyle=\ttfamily\footnotesize,numbers=left,numberstyle=\tiny,frame=single,
+  breaklines=true,columns=fullflexible,keepspaces=true,
+  keywordstyle=\color{blue!70!black}\bfseries,commentstyle=\color{green!40!black},
+  language=Verilog}
+
+\newcommand{\shot}[3]{\begin{figure}[!htbp]\centering\setlength{\fboxsep}{0pt}\fbox{\includegraphics[width=#1\linewidth]{img/#2}}\caption{#3}\label{fig:#2}\end{figure}}
+
+\begin{document}
+
+%================ COVER ================
+\newgeometry{left=0.75in,right=0.75in,top=1in,bottom=1in}
+\begin{titlepage}
+\centering
+{\bfseries SIDDAGANGA INSTITUTE OF TECHNOLOGY, TUMAKURU-572103}\\[2pt]
+{\small\bfseries (An Autonomous Institute under Visvesvaraya Technological University, Belagavi)}\\[8pt]
+\includegraphics[width=0.17\linewidth]{img/sit_logo.png}\\[14pt]
+{\Large Activity Based Learning (ABL-1) Report on}\\[12pt]
+{\Large\bfseries\color{red}``Pipelined Signed MAC Unit and its\\ Timing Analysis on the Shrike Lite FPGA''}\\[16pt]
+submitted for the course\\[4pt]
+{\large\bfseries Digital Design with FPGA}\\[8pt]
+in partial fulfillment of the requirements of VII semester of\\[8pt]
+{\large\bfseries BACHELOR OF ENGINEERING}\\[4pt]
+{\large\bfseries in}\\[4pt]
+{\large\bfseries ELECTRONICS \& COMMUNICATION ENGINEERING}\\[8pt]
+{\large\bfseries Submitted by}\\[6pt]
+{\color{blue}
+\begin{tabular}{ll}
+Chaitanya Dhingra & 1SI23EC018\\
+Aryan Kumar Sinha & 1SI23EC011\\
+Aradhya Langer & 1SI23EC006\\
+Chetan Agarwalla & 1SI23EC024\\
+\end{tabular}}\\[10pt]
+under the guidance of\\[4pt]
+{\bfseries\color{green!50!black} Dr. Raveesh S}\\
+Assistant Professor\\
+Department of E\&CE\\
+SIT, Tumakuru\\[18pt]
+{\bfseries DEPARTMENT OF ELECTRONICS \& COMMUNICATION ENGINEERING}\\[6pt]
+{\bfseries 2026-27}
+\end{titlepage}
+
+\clearpage
+\restoregeometry
+
+%================ FRONT MATTER ================
+\pagenumbering{roman}
+\chapter*{Abstract}
+\thispagestyle{plain}
+A multiply-accumulate (MAC) unit computes $acc \leftarrow acc + a\times b$, the basic step of digital filters and neural networks. In this activity a signed MAC unit (8-bit inputs, 32-bit accumulator) was built for the Vicharak Shrike Lite board, which carries a Renesas SLG47910V FPGA and an RP2040 microcontroller. The design was compiled in Renesas Go Configure, and its timing was checked against the board's 50~MHz clock at the typical, slow and fast operating corners.
+
+The first design met 50~MHz at the typical corner (62.6~MHz possible) but failed at the slow corners (34.5--37.0~MHz). Its slowest path was the multiplier. The multiplier and adder were then split into a four-stage pipeline. The new design passed 11,862 simulation checks, used fewer look-up tables and reached 71.7~MHz at the typical corner. At the slow corners it reached only 36.7--38.9~MHz, because the control logic is also too slow there.
+
+\tableofcontents
+\listoffigures
+\listoftables
+\clearpage
+\pagenumbering{arabic}
+
+
+%================ CHAPTER 1 ================
+\chapter{Introduction}
+\section{The Multiply-Accumulate Operation}
+A multiply-accumulate (MAC) unit multiplies two numbers $a$ and $b$ and adds the product to a running total, the accumulator:
+\begin{equation} acc \leftarrow acc + (a \times b) \end{equation}
+Digital filters and neural networks are long chains of such sums, so chips for signal processing and artificial intelligence contain many MAC units~\cite{jouppi}. This activity builds one MAC unit on a small FPGA board and checks that it runs fast enough.
+
+\section{Timing Problem on a Small FPGA}
+The Renesas SLG47910 FPGA has only 1120 look-up tables and no hardware multiplier~\cite{slgds}. The multiplier must therefore be made from many small logic cells, so it is slow. The board's clock runs at 50~MHz, so every path between two flip-flops must finish in 20~ns. This must hold on slow chips and at extreme temperatures, not only on a typical chip at room temperature.
+
+\section{Objectives}
+\begin{enumerate}[nosep]
+\item To build the MAC unit for the Vicharak Shrike Lite board~\cite{shrike} in Renesas Go Configure~\cite{goconf} with a correct 50~MHz clock constraint.
+\item To run timing analysis at the typical, slow and fast corners and find the slowest path.
+\item To pipeline the MAC unit, verify it in simulation and measure the gain in speed.
+\end{enumerate}
+
+%================ CHAPTER 2 ================
+\chapter{Background}
+\section{Logic Inside an FPGA}
+An FPGA is a grid of logic blocks joined by wiring that the user can configure~\cite{kuon}. Each block contains look-up tables (LUTs), flip-flops and carry logic. A LUT is a tiny memory that can act as any logic function of a few inputs, and a flip-flop stores one bit and updates on each rising clock edge. Large FPGAs also include ready-made multipliers called DSP blocks, but the SLG47910 does not, so its multipliers are built from LUTs.
+
+\section{Terms Used in Static Timing Analysis}
+Static timing analysis (STA) checks that data leaving one flip-flop reaches the next flip-flop before the following clock edge, for every path in the design~\cite{bhasker}. The results are given in the terms below.
+\begin{itemize}[nosep]
+\item \textbf{Slack} is the time to spare on a path. Positive slack passes and negative slack fails.
+\item \textbf{WNS} (worst negative slack) is the slack of the slowest path. \textbf{TNS} (total negative slack) adds up the slack of all failing paths.
+\item The \textbf{critical path} is the slowest path. It sets the highest usable clock, $f_{max} = 1/(T - \text{slack})$, with $T$ the clock period.
+\item The clock period is given to the tool in an \textbf{SDC} (Synopsys Design Constraints) file.
+\end{itemize}
+
+\section{Timing Corners}
+Delay changes with the manufacturing process, the supply voltage and the temperature. The tool therefore checks timing at fixed combinations called corners. A design is safe on every chip only if it passes the slow corners. Go Configure offers the corners in Table~\ref{tab:corners}.
+\begin{table}[!htbp]\centering\caption{Timing corners in Go Configure v6.56}\label{tab:corners}
+\begin{tabular}{lll}\toprule
+Corner & Process & Core voltage, temperature\\\midrule
+Typical & Typical & 1.10 V, 25 \textdegree C\\
+Slow Case 1 & Slow & 0.99 V, 85 \textdegree C\\
+Slow Case 2 & Slow & 0.99 V, $-40$ \textdegree C\\
+Fast Case 1 & Fast & 1.21 V, 85 \textdegree C\\\bottomrule
+\end{tabular}\end{table}
+
+\section{Pipelining}
+Pipelining splits a long logic path into shorter stages by placing registers between them, so each stage fits in a shorter clock period~\cite{harris}. The cost is a few extra clock cycles of delay and some extra flip-flops. Pipelining speeds up only the path it splits, so the gain is small if other paths are almost as slow.
+
+%================ CHAPTER 3 ================
+\chapter{Design of the MAC Unit}
+\section{Specifications and Commands}
+The unit multiplies two signed 8-bit numbers ($-128$ to 127) into an exact 16-bit product and adds it to a signed 32-bit accumulator. An overflow flag is set if the total goes past the 32-bit range. The RP2040 uses three commands: CLEAR resets the total, MAC sends $a$ and $b$, and READ returns the total and a status byte. A command is carried out only if its message has the right length, so a broken message never changes the total.
+
+\section{Board and Link to the Microcontroller}
+The Shrike Lite board carries an RP2040 microcontroller and the SLG47910V FPGA. The RP2040 loads the design into the FPGA at start-up, then sends numbers to the MAC unit and reads back the total over SPI, a four-wire serial link. These wires already exist on the board (Figure~\ref{fig:wiring} and Table~\ref{tab:link}).
+\begin{figure}[!htbp]\centering\includegraphics[width=0.68\linewidth]{img/01_wiring_diagram.png}
+\caption{RP2040 and FPGA linked by the board's built-in wires}\label{fig:wiring}\end{figure}
+\begin{table}[!htbp]\centering\caption{RP2040 to FPGA wires~\cite{pinout}}\label{tab:link}
+\begin{tabular}{lll}\toprule
+RP2040 pin & FPGA pin & Use\\\midrule
+GPIO2 & GPIO3 & SPI clock\\
+GPIO1 & GPIO4 & SPI chip select\\
+GPIO3 & GPIO5 & Data into FPGA (MOSI)\\
+GPIO0 & GPIO6 & Data out of FPGA (MISO)\\
+GPIO14 & GPIO18 & Reset\\\bottomrule
+\end{tabular}\end{table}
+
+\section{Two-Stage Design}
+The first design multiplied on one clock edge and added on the next:
+\begin{lstlisting}[numbers=none]
+if (mac_go) prod <= $signed(a) * $signed(b);      // stage 1: multiply
+if (prod_v) acc  <= acc + {{16{prod[15]}}, prod}; // stage 2: add
+\end{lstlisting}
+The whole $8\times8$ multiplier lies between two registers, so its full delay must fit in one 20~ns clock period.
+
+\section{Four-Stage Pipelined Design}
+The new design splits $b$ into an upper signed half and a lower unsigned half~\cite{parhami}:
+\begin{equation} a\times b = \big(a\times b_{[7:4]}\big)\cdot 2^4 + a\times b_{[3:0]} \end{equation}
+Each half needs only an $8\times4$ multiplier. The 32-bit addition is also split into two 16-bit halves. The four stages are shown in Figure~\ref{fig:pipe}.
+\begin{figure}[!htbp]\centering
+\begin{tikzpicture}[font=\small,
+  blk/.style={draw,rounded corners,fill=blue!6,minimum height=1.1cm,align=center,text width=2.3cm},
+  reg/.style={draw,fill=orange!25,minimum width=0.3cm,minimum height=1.4cm},
+  >=Stealth]
+\node[align=center] (in) at (0,0) {$a$, $b$};
+\node[reg] (r0) at (0.9,0) {};
+\node[blk] (s1) at (2.7,0) {S1\\two partial\\products};
+\node[reg] (r1) at (4.5,0) {};
+\node[blk] (s2) at (6.2,0) {S2\\combine into\\product};
+\node[reg] (r2) at (7.9,0) {};
+\node[blk] (s3) at (9.6,0) {S3\\lower 16-bit add};
+\node[reg] (r3) at (11.3,0) {};
+\node[blk,text width=2cm] (s4) at (12.9,0) {S4\\upper 16-bit add, overflow};
+\draw[->] (in)--(r0); \draw[->] (r0)--(s1); \draw[->] (s1)--(r1); \draw[->] (r1)--(s2);
+\draw[->] (s2)--(r2); \draw[->] (r2)--(s3); \draw[->] (s3)--(r3); \draw[->] (r3)--(s4);
+\end{tikzpicture}
+\caption{Four-stage pipelined MAC core (orange blocks are registers)}\label{fig:pipe}
+\end{figure}
+The two extra cycles add only 40~ns of delay, far less than the time the RP2040 takes to send the next command, so the software needs no change.
+
+%================ CHAPTER 4 ================
+\chapter{Tool Flow in Go Configure}
+All steps were done in Renesas Go Configure Software Hub v6.56~\cite{forgeguide}. Synthesis turns the Verilog into LUTs and flip-flops. Place-and-route then places them on the chip and wires them up, and only after this step are the real delays known.
+
+\section{Creating the Project}
+The hub opens on its home screen (Figure~\ref{fig:01_hub_home.jpg}). \textbf{Start new project} opens the part list. Typing \texttt{SLG47910} and choosing \textbf{SLG47910V (Rev BB)} selects the chip on the Shrike Lite (Figure~\ref{fig:start}).
+\shot{0.9}{01_hub_home.jpg}{Home screen of Go Configure Software Hub}
+\begin{figure}[!htbp]\centering\setlength{\fboxsep}{0pt}
+\begin{subfigure}{0.36\linewidth}\centering\fbox{\includegraphics[width=0.85\linewidth]{img/02_part_select_crop.png}}\caption{Choosing the part}\end{subfigure}\hfill
+\begin{subfigure}{0.6\linewidth}\fbox{\includegraphics[width=\linewidth]{img/03_new_project_crop.png}}\caption{Name and location}\end{subfigure}
+\caption{Starting a new project}\label{fig:start}\end{figure}
+
+\section{Adding the Verilog and the Clock Constraint}
+In the FPGA Editor, files are added by right-clicking in the Sources panel (Figure~\ref{fig:07_import_menu.jpg}). \textbf{Custom Code $\rightarrow$ Import} adds the Verilog file and \textbf{Timing Constraints $\rightarrow$ Import} adds the SDC file.
+\shot{0.9}{07_import_menu.jpg}{Importing files in the Sources panel}
+
+The clock constraint forms in the user guide, using \texttt{[get\_nets clk]} or \texttt{[get\_ports clk]}, were silently ignored, and the tool fell back to a default 500~MHz clock. The form from Renesas application note AN-FG-036~\cite{anfg036} works (Figure~\ref{fig:08_sdc.jpg}):
+\begin{lstlisting}[numbers=none,language={}]
+create_clock -period 20.000 -name clk {clk} -waveform {0 10.000}
+\end{lstlisting}
+\shot{0.9}{08_sdc.jpg}{SDC file with the working 50 MHz constraint}
+
+\section{Synthesis and Pin Assignment}
+\textbf{Synthesize} finishes with 0 errors and 0 warnings. In the \textbf{I/O Planner}, each signal is typed into the PORT cell of its pin, as listed in Table~\ref{tab:pins} and shown in Figure~\ref{fig:09_io_planner.jpg}.
+\begin{table}[!htbp]\centering\caption{Signal to pin assignment}\label{tab:pins}
+\begin{tabular}{ll|ll}\toprule
+Signal & Pin function & Signal & Pin function\\\midrule
+\texttt{clk} & OSC\_CLK & \texttt{clk\_en} & OSC\_EN\\
+\texttt{spi\_sck} & GPIO3\_IN & \texttt{spi\_ss\_n} & GPIO4\_IN\\
+\texttt{spi\_mosi} & GPIO5\_IN & \texttt{rst\_n} & GPIO18\_IN\\
+\texttt{spi\_miso} & GPIO6\_OUT & \texttt{spi\_miso\_en} & GPIO6\_OE\\
+\texttt{led} & GPIO16\_OUT & \texttt{led\_en} & GPIO16\_OE\\\bottomrule
+\end{tabular}\end{table}
+\shot{0.85}{09_io_planner.jpg}{I/O Planner with all ten signals assigned}
+
+\section{Choosing the Corner and Building}
+The corner is set in \textbf{Options $\rightarrow$ Settings $\rightarrow$ Generate Bitstream $\rightarrow$ Timing Analysis Conditions} (Figure~\ref{fig:10_corner_settings_crop.png}). \textbf{Generate Bitstream} then runs place-and-route and timing analysis in about two minutes. Only one corner is checked per build, so the build was repeated for each corner.
+\shot{0.65}{10_corner_settings_crop.png}{Selecting the timing corner}
+
+%================ CHAPTER 5 ================
+\chapter{Results}
+\section{Simulation and Resource Use}
+A testbench sent SPI messages exactly like the RP2040 and compared each result with a Python model. The pipelined design passed all 11,862 checks in Icarus Verilog~\cite{iverilog}, including random inputs, wrong-length messages and accumulator overflow. The resources used after place-and-route are given in Table~\ref{tab:res}. Pipelining added 28 flip-flops but saved 16 LUTs.
+\begin{table}[!htbp]\centering\caption{Resource use}\label{tab:res}
+\begin{tabular}{lrr}\toprule
+Resource (available) & Two-stage & Four-stage\\\midrule
+LUTs (1120) & 366 & 350\\
+Flip-flops & 163 & 191\\
+Logic blocks (140) & 62 & 65\\\bottomrule
+\end{tabular}\end{table}
+
+\section{Timing at Each Corner}
+Table~\ref{tab:timing} compares the two designs against the 50~MHz (20~ns) clock. A positive WNS means the corner passes. The timing summary of the pipelined design at the typical corner is shown in Figure~\ref{fig:20_timing_typical.jpg}, and its constrained period of 20000~ps confirms that the clock constraint was applied.
+\begin{table}[!htbp]\centering\caption{Timing results at 50 MHz}\label{tab:timing}
+\begin{tabular}{lrrrr}\toprule
+ & \multicolumn{2}{c}{Two-stage} & \multicolumn{2}{c}{Four-stage}\\
+Corner & WNS (ns) & $f_{max}$ (MHz) & WNS (ns) & $f_{max}$ (MHz)\\\midrule
+Typical & $+4.0$ & 62.6 & $+6.1$ & \textbf{71.7}\\
+Slow Case 1 & $-7.0$ & 37.0 & $-5.7$ & 38.9\\
+Slow Case 2 & $-9.0$ & 34.5 & $-7.2$ & 36.7\\
+Fast Case 1 & $+9.5$ & 95.4 & -- & --\\\bottomrule
+\end{tabular}\end{table}
+\shot{0.78}{20_timing_typical.jpg}{Timing summary of the pipelined design at the typical corner}
+
+\section{Observations}
+\begin{itemize}[nosep]
+\item In the two-stage design the critical path was the $8\times8$ multiplier, with 7 logic stages.
+\item Pipelining removed the multiplier from the critical path and raised the typical-corner limit by 15\%, from 62.6 to 71.7~MHz.
+\item At the slow corners the gain was only about 2~MHz. There, even a 4-stage path in the SPI logic takes about 27~ns, so many paths fail, not just the multiplier.
+\item The two-stage design was tested on the board at room temperature and matched the Python model in 1010 operations, in line with its positive typical slack.
+\end{itemize}
+
+%================ CHAPTER 6 ================
+\chapter{Conclusion}
+A signed MAC unit was built for the SLG47910V FPGA on the Shrike Lite and its timing was analysed in Go Configure. A working 50~MHz clock constraint was found after the forms in the user guide were silently ignored. The two-stage design passed the typical corner but failed the slow corners because of its multiplier. A four-stage pipeline used fewer LUTs, passed all simulation checks and raised the typical-corner limit to 71.7~MHz. It still fails 50~MHz at the slow corners, because the control logic is also too slow there. The design files are available in the project repository~\cite{repo}.
+
+%================ BIBLIOGRAPHY ================
+{\small\begin{thebibliography}{99}
+\bibitem{jouppi} N. P. Jouppi et al., ``In-datacenter performance analysis of a tensor processing unit,'' in \emph{Proc. 44th Annual International Symposium on Computer Architecture (ISCA)}, 2017, pp. 1--12.
+\bibitem{slgds} Renesas Electronics, ``SLG47910 datasheet.'' [Online]. Available: \url{https://www.renesas.com/en/document/dst/slg47910-datasheet}
+\bibitem{shrike} Vicharak, ``Shrike: Low cost microcontroller + FPGA board,'' GitHub repository. [Online]. Available: \url{https://github.com/vicharak-in/shrike}
+\bibitem{goconf} Renesas Electronics, ``Go Configure Software Hub.'' [Online]. Available: \url{https://www.renesas.com/en/software-tool/go-configure-software-hub}
+\bibitem{kuon} I. Kuon, R. Tessier, and J. Rose, ``FPGA architecture: Survey and challenges,'' \emph{Foundations and Trends in Electronic Design Automation}, vol. 2, no. 2, pp. 135--253, 2008.
+\bibitem{bhasker} J. Bhasker and R. Chadha, \emph{Static Timing Analysis for Nanometer Designs: A Practical Approach}. New York, NY, USA: Springer, 2009.
+\bibitem{harris} D. M. Harris and S. L. Harris, \emph{Digital Design and Computer Architecture}, 2nd ed. Waltham, MA, USA: Morgan Kaufmann, 2012.
+\bibitem{pinout} Vicharak, ``Shrike pin-outs,'' Shrike documentation. [Online]. Available: \url{https://vicharak-in.github.io/shrike/shrike_pinouts.html}
+\bibitem{parhami} B. Parhami, \emph{Computer Arithmetic: Algorithms and Hardware Designs}, 2nd ed. New York, NY, USA: Oxford University Press, 2010.
+\bibitem{forgeguide} Renesas Electronics, ``ForgeFPGA Workshop user guide.'' [Online]. Available: \url{https://www.renesas.com/en/document/gde/forgefpga-workshop-user-guide}
+\bibitem{anfg036} Renesas Electronics, ``AN-FG-036,'' ForgeFPGA application note on timing constraints.
+\bibitem{iverilog} S. Williams, ``Icarus Verilog.'' [Online]. Available: \url{https://steveicarus.github.io/iverilog/}
+\bibitem{repo} Project repository. [Online]. Available: \url{https://github.com/Pratham7767/shrike-lite-mac}
+\end{thebibliography}}
+
+\end{document}

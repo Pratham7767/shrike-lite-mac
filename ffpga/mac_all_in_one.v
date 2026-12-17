@@ -133,8 +133,8 @@ endmodule
 //   From a cleared state at least 131071 MACs are needed before overflow is
 //   possible (2^31 / 16384 = 131072).
 //
-// Pipeline (4 clocks from mac_go to final acc), added 16 Dec 2026 so the
-// design meets 50 MHz at the slow (SS) timing corners:
+// Pipeline (4 clocks from mac_go to final acc), added 16 Dec 2026 to
+// shorten the multiplier path (critical path of the 2-stage version):
 //   S1  two partial products:  pp_lo = a * b[3:0] (unsigned nibble)
 //                              pp_hi = a * b[7:4] (signed nibble)
 //   S2  prod   = (pp_hi << 4) + pp_lo                       (16-bit add)
