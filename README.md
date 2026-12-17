@@ -10,6 +10,8 @@ acc  <=  acc + a × b        a, b  : signed 8-bit   (-128 … 127)
 
 The RP2040 (MicroPython) loads the FPGA, clears the accumulator, sends operand pairs and reads the signed result back — all over the board's internal wiring. **No jumper wires.**
 
+**Demo both designs:** see [`designs/`](designs/README.md) (2-stage and pipelined, each with Verilog, SDC and bitstream, plus step-by-step demo).
+
 **Documents:** [ABL report (PDF)](docs/report/abl_report.pdf) · [Demo guide with screenshots (PDF)](docs/report/demo_guide.pdf) · [Slides (PPTX)](docs/presentation/mac_presentation.pptx) · [Timing report](docs/timing_report.md)
 
 ---
@@ -139,6 +141,7 @@ shrike_mac/
 │   ├── src/mac_core.v            ← signed 8×8 multiply + 32-bit accumulate (4-stage pipeline)
 │   ├── mac_all_in_one.v          ← the three files above in one (paste into main.v)
 │   └── constraints/mac_shrike.sdc← 50 MHz clock constraint (syntax that Go Configure v6.56 accepts)
+├── designs/                      ← both designs ready to demo (mac_2stage/, mac_pipelined/), see designs/README.md
 ├── bitstream/
 │   ├── mac_shrike.bin            ← 4-stage pipelined build (Go Configure v6.56)
 │   └── mac_shrike_2stage.bin     ← earlier 2-stage build, board-tested
