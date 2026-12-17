@@ -10,6 +10,8 @@ acc  <=  acc + a × b        a, b  : signed 8-bit   (-128 … 127)
 
 The RP2040 (MicroPython) loads the FPGA, clears the accumulator, sends operand pairs and reads the signed result back — all over the board's internal wiring. **No jumper wires.**
 
+**Documents:** [ABL report (PDF)](docs/report/abl_report.pdf) · [Demo guide with screenshots (PDF)](docs/report/demo_guide.pdf) · [Slides (PPTX)](docs/presentation/mac_presentation.pptx) · [Timing report](docs/timing_report.md)
+
 ---
 
 ## 0. Status — what is and isn't verified
@@ -22,8 +24,9 @@ The RP2040 (MicroPython) loads the FPGA, clears the accumulator, sends operand p
 | Host Python: range rejection, encoding, decoding, driver framing | ✅ 10/10 unit tests (CPython); firmware compiles with `mpy-cross`; protocol module runs on MicroPython (unix port); `main.py` dry-run on a PC against a Python model of the FPGA prints `RESULT: PASS` (this checks the firmware logic, not the hardware) |
 | Generic Yosys lint/synthesis (LUT-5 estimate, **not** the Renesas tool) | ✅ ~380 LUTs + 163 FFs — an estimate only |
 | **Renesas Go Configure v6.56 synthesis + place-and-route** (run by the user on Windows, 10 Nov 2026) | ✅ 0 errors; 4 harmless PnR warnings (see section 9) |
-| **Fits in the SLG47910** | ✅ 362 / 1120 LUT5 (32 %), 163 FFs (159 CLB + 4 IOB), 64 / 140 CLBs (46 %), 6 / 19 GPIOs, 0 PLL, 0 BRAM, 1 OSC |
-| **Meets 50 MHz** | ✅ Post-route achievable frequency **68.6 MHz** (worst path 14.6 ns vs 20 ns needed). The report's negative slack is against the tool's automatic 500 MHz target because no clock constraint was given, not against 50 MHz. |
+| **Fits in the SLG47910** | ✅ 4-stage pipelined core (current source): 350 / 1120 LUT5, 191 FFs, 65 / 140 CLBs. The earlier 2-stage core used 362–366 LUTs and 163 FFs. 6 / 19 GPIOs, 0 PLL, 0 BRAM, 1 OSC |
+| **Meets 50 MHz** | ⚠️ **Typical corner: yes.** 4-stage pipelined core: WNS +6.1 ns, **71.7 MHz** achievable (2-stage core: +4.0 ns, 62.6 MHz). **Slow (SS) corners: no** (pipelined: 38.9 MHz at 85 °C, 36.7 MHz at −40 °C) because the SPI/control logic is also too deep at SS. Board test at room temperature passes. Full write-up: [`docs/timing_report.md`](docs/timing_report.md). |
+| **Pipelined (4-stage) core** | ✅ Simulation 11 862 checks, 0 errors. ⚠️ Bitstream `bitstream/mac_shrike.bin` not yet run on the board; `bitstream/mac_shrike_2stage.bin` is the board-tested build. |
 | **Physical board test** (user's Shrike Lite, Thonny, 11 Nov 2026) | ✅ `main.py` printed `RESULT: PASS`: reset status 0x40, CLEAR → 0x41, all 5 bad inputs rejected, 10 corner-case MACs correct, 1000 random MACs matched the model (acc = 270106) in 806 ms (≈0.8 ms per MAC incl. MicroPython overhead). Overflow demo not run. |
 
 ---
@@ -76,7 +79,7 @@ Why these pins are safe to reuse after configuration: Vicharak states that the 4
 
 ### Feasibility and limits
 * No hard multiplier, so the 8×8 multiplier, the 32-bit adder and the SPI logic all use LUTs. A *generic* Yosys LUT-5 mapping gives ~380 LUTs and 163 flip-flops (≈34 % / 15 % of 1120) — see `synth/generic_estimate.log`. That is an **estimate from a different tool**; Renesas' own flow (with carry chains) may come out lower or higher. Vicharak's PicoRV32 CPU example also fits this FPGA, which suggests ample room, but **only your Go Configure report confirms the fit.**
-* Timing: the multiply and the add are in separate pipeline stages to make 50 MHz easier. Check the timing summary in Go Configure (section 6.5).
+* Timing: the MAC core is a 4-stage pipeline (two 8×4 partial products → product → low 16-bit add → high 16-bit add + overflow) so no stage holds the whole multiplier. Check the timing summary in Go Configure (section 6.5) and see `docs/timing_report.md`.
 * Speed is limited by the host, not the FPGA: each MAC is a 3-byte SPI frame (24 µs at 1 MHz) plus MicroPython overhead. The demo prints the measured time for 1000 MACs.
 
 ---
@@ -133,10 +136,12 @@ shrike_mac/
 ├── ffpga/
 │   ├── src/top.v                 ← top level: ports, command decoder, status
 │   ├── src/spi_byte_target.v     ← SPI target (mode 0, MSB first)
-│   ├── src/mac_core.v            ← signed 8×8 multiply + 32-bit accumulate
+│   ├── src/mac_core.v            ← signed 8×8 multiply + 32-bit accumulate (4-stage pipeline)
 │   ├── mac_all_in_one.v          ← the three files above in one (paste into main.v)
-│   └── constraints/mac_shrike.sdc← optional 50 MHz clock constraint (not yet picked up by v6.56)
-├── bitstream/                    ← put mac_shrike.bin here (see bitstream/README.md)
+│   └── constraints/mac_shrike.sdc← 50 MHz clock constraint (syntax that Go Configure v6.56 accepts)
+├── bitstream/
+│   ├── mac_shrike.bin            ← 4-stage pipelined build (Go Configure v6.56)
+│   └── mac_shrike_2stage.bin     ← earlier 2-stage build, board-tested
 ├── firmware/micropython/
 │   ├── main.py                   ← demo: flash FPGA, reset, CLEAR, test, print PASS/FAIL
 │   ├── shrike_mac.py             ← driver class ShrikeMac (clear / mac / read)
@@ -152,6 +157,10 @@ shrike_mac/
 │   ├── images/                   ← screenshots + diagrams used by the blog post
 │   └── blog/                     ← post_template.md, build_post.py → post_dev.md, post_standalone.html
 ├── synth/generic_estimate.ys/.log← generic Yosys estimate (not Renesas)
+├── synth/open_timing/           ← open-source timing cross-check (iCE40 proxy) + logs
+├── docs/timing_report.md         ← timing analysis report (all corners, before/after pipelining)
+├── docs/report/                  ← ABL report (abl_report.pdf), demo guide (demo_guide.pdf), LaTeX sources, screenshots
+├── docs/presentation/            ← mac_presentation.pptx + build_deck.js
 └── tests/test_host.py            ← PC unit tests for the firmware logic
 ```
 
