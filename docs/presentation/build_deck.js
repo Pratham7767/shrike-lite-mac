@@ -11,7 +11,7 @@ const pres=new pptxgen(); pres.layout='LAYOUT_16x9';
 pres.theme={headFontFace:THEME.headFontFace,bodyFontFace:THEME.bodyFontFace};
 pres.title='Pipelined MAC Unit on the Shrike Lite FPGA';
 const C=pres.SchemeColor;
-const FOOT='Dept. of E&CE, SIT Tumakuru  |  ABL-1, Digital Design with FPGA';
+const FOOT='Dept. of E&CE, SIT Tumakuru  |  ABL-1, Synthesis and Timing Analysis';
 pres.defineSlideMaster({title:'DARK',background:{color:C.text2},objects:[
  {placeholder:{options:{name:'title',type:'title',x:0.6,y:1.25,w:8.8,h:1.5,fontSize:32,bold:true,color:C.background1,valign:'bottom',align:'left'},text:''}},
  {placeholder:{options:{name:'body',type:'body',x:0.6,y:2.85,w:8.8,h:2.2,fontSize:16,color:'8FB8B5',valign:'top'},text:''}}]});
