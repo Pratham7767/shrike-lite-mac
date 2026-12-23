@@ -1,0 +1,108 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[a4paper,margin=0.8in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{enumitem}
+\usepackage{textcomp}
+\usepackage[hidelinks]{hyperref}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\captionsetup{font=small}
+\newcommand{\shot}[2]{\begin{figure}[H]\centering\setlength{\fboxsep}{0pt}\fbox{\includegraphics[width=#1\linewidth]{img/#2}}\end{figure}}
+\newcommand{\say}[1]{\par\noindent\colorbox{blue!6}{\parbox{\dimexpr\linewidth-2\fboxsep}{\small\textbf{Say:} #1}}\par}
+
+\begin{document}
+\begin{center}
+{\LARGE\bfseries Demo Guide: Pipelined MAC on the Shrike Lite in Go Configure}\\[4pt]
+Go Configure Software Hub v6.56 \quad·\quad SLG47910V (Rev BB) \quad·\quad 16 Dec 2026
+\end{center}
+
+\section*{Before you start}
+\begin{itemize}[nosep]
+\item Go Configure is installed at \texttt{E:\textbackslash shrike} (start it from the Start menu: \textbf{Go Configure Software Hub}).
+\item The finished project is \texttt{E:\textbackslash shrike\_project\textbackslash mac\_pipelined\_50mhz\textbackslash mac\_pipelined\_50mhz.ffpga}.
+\item Source files: \texttt{C:\textbackslash Users\textbackslash dellc\textbackslash workspace\textbackslash shrike\_mac\_pipelined\textbackslash} (\texttt{mac\_pipelined.v}, \texttt{mac\_shrike.sdc}).
+\item \textbf{Quick demo (about 5 minutes):} open the finished project with \textbf{Open my file}, then go to Part B. \textbf{Full demo (about 15 minutes):} build it from scratch with Part A.
+\end{itemize}
+
+\section*{Part A: Build the project from scratch}
+
+\textbf{A1. Open the app and start a project.} Open Go Configure Software Hub and click \textbf{Start new project}.
+\shot{0.8}{01_hub_home.jpg}
+
+\textbf{A2. Pick the chip.} Type \texttt{SLG47910} and pick \textbf{SLG47910V (Rev BB)}. Give the project a name and click \textbf{Create}.
+\begin{figure}[H]\centering\setlength{\fboxsep}{0pt}
+\fbox{\includegraphics[height=5cm]{img/02_part_select_crop.png}}\hspace{8pt}\fbox{\includegraphics[height=5cm]{img/03_new_project_crop.png}}
+\end{figure}
+
+\textbf{A3. Operating conditions.} In \textbf{Project settings $\rightarrow$ Specs}, click each box and press the \textbf{Up arrow} key (typing does not work): VDDC 1.05 / 1.10 / 1.15, VDDIO 1.710 / 2.500 / 3.465, temperature $-40$ / 25 / 85. Click \textbf{OK}.
+\shot{0.5}{04_project_settings_crop.png}
+\say{These are the limits the timing tool checks against: supply voltage and temperature range of the chip.}
+
+\textbf{A4. Open the editor.} The chip view shows the FPGA core and its pins. Click \textbf{FPGA Editor}.
+\shot{0.8}{05_chip_view.jpg}
+
+\textbf{A5. Import the Verilog and the constraint.} In the Sources panel, right-click \textbf{Custom Code $\rightarrow$ Import $\rightarrow$ Custom Module} and pick \texttt{mac\_pipelined.v}. Right-click \textbf{Timing Constraints $\rightarrow$ Import $\rightarrow$ Timing Constraints} and pick \texttt{mac\_shrike.sdc}. Click \textbf{Save All}.
+\shot{0.8}{07_import_menu.jpg}
+
+\textbf{A6. Synthesize.} Click \textbf{Synthesize} (bottom left). Wait for the green tick and ``0 errors''.
+
+\textbf{A7. Map the pins.} Open \textbf{I/O Planner}. Type the pin name in the \textbf{Filter} box (for example \texttt{GPIO6}), double-click the PORT cell, type the signal name, press \textbf{Enter} twice. For \texttt{clk} and \texttt{clk\_en}, tick \textbf{CLK} and \textbf{OSC\_ctrl} and filter for \texttt{OSC}.
+
+\begin{center}\small
+\begin{tabular}{ll|ll}\toprule
+Pin function & Signal & Pin function & Signal\\\midrule
+OSC\_CLK & \texttt{clk} & OSC\_EN & \texttt{clk\_en}\\
+GPIO3\_IN & \texttt{spi\_sck} & GPIO4\_IN & \texttt{spi\_ss\_n}\\
+GPIO5\_IN & \texttt{spi\_mosi} & GPIO18\_IN & \texttt{rst\_n}\\
+GPIO6\_OUT & \texttt{spi\_miso} & GPIO6\_OE & \texttt{spi\_miso\_en}\\
+GPIO16\_OUT & \texttt{led} & GPIO16\_OE & \texttt{led\_en}\\\bottomrule
+\end{tabular}\end{center}
+\shot{0.8}{09_io_planner.jpg}
+
+\section*{Part B: Show the design and run timing}
+
+\textbf{B1. Show the pipelined MAC.} Double-click \texttt{mac\_pipelined.v} and scroll to line 136.
+\shot{0.8}{06_editor_mac.jpg}
+\say{The MAC does acc = acc + a$\times$b on signed 8-bit inputs with a 32-bit total. The chip has no hardware multiplier, so the multiplier is made of LUTs. We split it into four pipeline stages: two partial products, the product, the low 16 bits of the sum, then the high 16 bits.}
+
+\textbf{B2. Show the clock constraint.} Double-click \texttt{mac\_shrike.sdc}.
+\shot{0.8}{08_sdc.jpg}
+\say{This tells the tool our clock is 50 MHz (20 ns). The forms in the manual with get\_nets or get\_ports were silently ignored; this form from Renesas note AN-FG-036 works. Without it, the tool checks against 500 MHz and every path looks like it fails.}
+
+\textbf{B3. Pick a timing corner.} \textbf{Options $\rightarrow$ Settings $\rightarrow$ Generate Bitstream}, scroll to the bottom to \textbf{Timing Analysis Conditions}, choose \textbf{Typical}, click \textbf{OK}.
+\shot{0.6}{10_corner_settings_crop.png}
+
+\textbf{B4. Build.} Click \textbf{Generate Bitstream} and answer \textbf{Yes} to save. It takes about 2 minutes. The log ends with ``Finished running Place-and-Route tool successfully''.
+\shot{0.8}{11_build_log.jpg}
+
+\textbf{B5. Resources.} Click \textbf{Resources Report}: 350 of 1120 LUTs (31\%), 191 flip-flops, 65 of 140 CLBs.
+\shot{0.8}{12_resources.jpg}
+
+\textbf{B6. Timing.} Click \textbf{Timing Analysis}. Point out: Constrained Period \textbf{20000} ps (the constraint was applied), WNS \textbf{+6061} ps (positive, so it passes), Achievable Frequency \textbf{71.746 MHz}.
+\shot{0.8}{20_timing_typical.jpg}
+Scroll down to \textbf{Path 0} to show the worst path, the delay of each step and where it starts and ends.
+\shot{0.8}{21_timing_path.jpg}
+
+\textbf{B7. Compare corners (optional).} Repeat B3 to B6 with Slow Case 1 and Slow Case 2. Expected results:
+
+\begin{center}\small
+\begin{tabular}{lrrr}\toprule
+Corner & Two-stage design & Four-stage design & Meets 50 MHz?\\\midrule
+Typical (1.10 V, 25 \textdegree C) & 62.6 MHz & 71.7 MHz & Yes\\
+Slow Case 1 (0.99 V, 85 \textdegree C) & 37.0 MHz & 38.9 MHz & No\\
+Slow Case 2 (0.99 V, $-40$ \textdegree C) & 34.5 MHz & 36.7 MHz & No\\\bottomrule
+\end{tabular}\end{center}
+\say{Pipelining moved the critical path out of the multiplier and raised the typical speed by 15\%. On a slow chip at low voltage the SPI and control logic is also too slow for 20 ns, so full worst-case sign-off needs a 25 MHz clock or more pipelining in the SPI logic.}
+
+\textbf{B8. Leave it clean.} Set the corner back to \textbf{Typical} and click \textbf{Save All}.
+
+\section*{Part C: Run it on the board (optional)}
+The bitstream is \texttt{ffpga\textbackslash build\textbackslash bitstream\textbackslash FPGA\_bitstream\_MCU.bin} inside the project folder. Copy it, rename it to \texttt{mac\_shrike.bin}, upload it with the three Python files to the RP2040 in Thonny, and run \texttt{main.py}; it should print \texttt{RESULT: PASS}. Note: the board test so far was done with the two-stage design; the pipelined bitstream has passed simulation but has not yet been run on the board.
+
+\end{document}
